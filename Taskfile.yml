@@ -1,0 +1,99 @@
+# The menu of everything you can do in this repo (ADR 0005).
+#
+# Inner-loop targets run commands directly. CI-shaped targets delegate to the
+# Dagger module in ./dagger, which owns all pipeline logic, so `task ci` here
+# and in GitHub Actions do exactly the same thing.
+#
+# Run `task` to list targets.
+version: "3"
+
+vars:
+  DATABASE_URL: '{{.DATABASE_URL | default "postgres://app:app@localhost:5432/app?sslmode=disable"}}'
+  IMAGE: '{{.IMAGE | default "hexagonal-go:dev"}}'
+
+tasks:
+  default:
+    cmds: [task --list]
+    silent: true
+
+  # ---- inner loop -------------------------------------------------------
+
+  generate:
+    desc: Regenerate code from api/openapi.yaml (oapi-codegen) and SQL (sqlc)
+    cmds: [go generate ./...]
+
+  run:
+    desc: Run the API on in-memory storage (no dependencies)
+    cmds: [go run ./cmd/server serve]
+
+  run:postgres:
+    desc: Run the API on Postgres (starts the database and migrates first)
+    deps: [migrate]
+    env:
+      STORAGE: postgres
+      DATABASE_URL: "{{.DATABASE_URL}}"
+    cmds: [go run ./cmd/server serve]
+
+  db:up:
+    desc: Start local Postgres (compose.yaml) and wait until healthy
+    cmds: [docker compose up -d --wait]
+
+  db:down:
+    desc: Stop local Postgres, keeping its data
+    cmds: [docker compose down]
+
+  db:reset:
+    desc: Stop local Postgres and delete its data
+    cmds: [docker compose down -v]
+
+  migrate:
+    desc: "Apply migrations; pass a goose command after --, e.g. task migrate -- status"
+    deps: [db:up]
+    env:
+      DATABASE_URL: "{{.DATABASE_URL}}"
+    cmds: ["go run ./cmd/server migrate {{.CLI_ARGS}}"]
+
+  test:unit:
+    desc: Run tests without Postgres (integration tests skip)
+    cmds: [go test -race ./...]
+
+  test:integration:
+    desc: Run all tests, including Postgres integration tests, against local Postgres
+    deps: [db:up]
+    env:
+      DATABASE_URL: "{{.DATABASE_URL}}"
+      REQUIRE_DATABASE: "1"
+    cmds: [go test -race -count=1 ./...]
+
+  # ---- CI-shaped: delegate to Dagger -------------------------------------
+
+  lint:
+    desc: Run golangci-lint (Dagger)
+    cmds: [dagger call lint]
+
+  generate:check:
+    desc: Fail if generated code is stale (Dagger)
+    cmds: [dagger call generate-check]
+
+  test:
+    desc: Run all tests against a throwaway Postgres (Dagger)
+    cmds: [dagger call test]
+
+  build:
+    desc: Build the image and load it into Docker as IMAGE (Dagger)
+    cmds: ["dagger call build export-image --name={{.IMAGE}}"]
+
+  publish:
+    desc: Push the image to IMAGE; set REGISTRY_USER and REGISTRY_PASSWORD (Dagger)
+    requires:
+      vars: [IMAGE, REGISTRY_USER]
+    cmds:
+      - dagger call publish --address={{.IMAGE}} --username={{.REGISTRY_USER}} --password=env://REGISTRY_PASSWORD
+
+  ci:
+    desc: Everything CI runs, in order
+    cmds:
+      - task: lint
+      - task: generate:check
+      - task: test
+      - dagger call build sync

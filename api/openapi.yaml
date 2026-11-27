@@ -1,0 +1,180 @@
+openapi: 3.0.3
+info:
+  title: Hexagonal Go Tasks API
+  version: 1.0.0
+  description: |
+    Example API for the Task domain (see GLOSSARY.md).
+
+    Every Task carries an `ETag` equal to its version. Actions that change a
+    Task require `If-Match` with the current ETag: missing → 428, stale → 412.
+    Errors use RFC 9457 Problem Details (`application/problem+json`).
+servers:
+  - url: /v1
+paths:
+  /tasks:
+    get:
+      operationId: listTasks
+      summary: List Tasks, oldest first. Archived Tasks are hidden unless requested via `status`.
+      parameters:
+        - name: status
+          in: query
+          description: Statuses to include. Defaults to open and completed.
+          schema:
+            type: array
+            items: { $ref: "#/components/schemas/Status" }
+          style: form
+          explode: true
+        - name: after
+          in: query
+          description: Cursor returned as `nextCursor` by the previous page.
+          schema: { type: string }
+        - name: limit
+          in: query
+          schema: { type: integer, minimum: 1, maximum: 100, default: 50 }
+      responses:
+        "200":
+          description: A page of Tasks.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/TaskPage" }
+        default: { $ref: "#/components/responses/Problem" }
+    post:
+      operationId: createTask
+      summary: Create an Open Task.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/TitleRequest" }
+      responses:
+        "201":
+          description: Created.
+          headers:
+            ETag: { $ref: "#/components/headers/ETag" }
+            Location:
+              schema: { type: string }
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Task" }
+        default: { $ref: "#/components/responses/Problem" }
+  /tasks/{taskId}:
+    parameters:
+      - $ref: "#/components/parameters/TaskId"
+    get:
+      operationId: getTask
+      responses:
+        "200": { $ref: "#/components/responses/Task" }
+        default: { $ref: "#/components/responses/Problem" }
+  /tasks/{taskId}/complete:
+    parameters:
+      - $ref: "#/components/parameters/TaskId"
+      - $ref: "#/components/parameters/IfMatch"
+    post:
+      operationId: completeTask
+      summary: Move an Open Task to Completed.
+      responses:
+        "200": { $ref: "#/components/responses/Task" }
+        default: { $ref: "#/components/responses/Problem" }
+  /tasks/{taskId}/reopen:
+    parameters:
+      - $ref: "#/components/parameters/TaskId"
+      - $ref: "#/components/parameters/IfMatch"
+    post:
+      operationId: reopenTask
+      summary: Move a Completed Task back to Open.
+      responses:
+        "200": { $ref: "#/components/responses/Task" }
+        default: { $ref: "#/components/responses/Problem" }
+  /tasks/{taskId}/archive:
+    parameters:
+      - $ref: "#/components/parameters/TaskId"
+      - $ref: "#/components/parameters/IfMatch"
+    post:
+      operationId: archiveTask
+      summary: Retire an Open or Completed Task. Archived is terminal.
+      responses:
+        "200": { $ref: "#/components/responses/Task" }
+        default: { $ref: "#/components/responses/Problem" }
+  /tasks/{taskId}/rename:
+    parameters:
+      - $ref: "#/components/parameters/TaskId"
+      - $ref: "#/components/parameters/IfMatch"
+    post:
+      operationId: renameTask
+      summary: Change the Title of an Open or Completed Task.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/TitleRequest" }
+      responses:
+        "200": { $ref: "#/components/responses/Task" }
+        default: { $ref: "#/components/responses/Problem" }
+components:
+  parameters:
+    TaskId:
+      name: taskId
+      in: path
+      required: true
+      schema: { type: string }
+    IfMatch:
+      name: If-Match
+      in: header
+      description: The Task's current ETag. Required; omitting it yields 428.
+      required: false # enforced by the server so it can answer 428, not 400
+      schema: { type: string }
+  headers:
+    ETag:
+      description: The Task's version as a strong entity tag, e.g. `"3"`.
+      schema: { type: string }
+  responses:
+    Task:
+      description: The Task after the request.
+      headers:
+        ETag: { $ref: "#/components/headers/ETag" }
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Task" }
+    Problem:
+      description: An error, as RFC 9457 Problem Details.
+      content:
+        application/problem+json:
+          schema: { $ref: "#/components/schemas/Problem" }
+  schemas:
+    Status:
+      type: string
+      enum: [open, completed, archived]
+    Task:
+      type: object
+      required: [id, title, status, version, createdAt, updatedAt]
+      properties:
+        id: { type: string, example: 0193f2a4-7c1e-7b3a-9f00-1a2b3c4d5e6f }
+        title: { type: string }
+        status: { $ref: "#/components/schemas/Status" }
+        version: { type: integer }
+        createdAt: { type: string, format: date-time }
+        updatedAt: { type: string, format: date-time }
+    TaskPage:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items: { $ref: "#/components/schemas/Task" }
+        nextCursor:
+          type: string
+          description: Pass as `after` to fetch the next page. Absent on the last page.
+    TitleRequest:
+      type: object
+      required: [title]
+      properties:
+        title: { type: string, minLength: 1 }
+    Problem:
+      type: object
+      required: [type, title, status]
+      properties:
+        type: { type: string, example: about:blank }
+        title: { type: string }
+        status: { type: integer }
+        detail: { type: string }
+        instance: { type: string }

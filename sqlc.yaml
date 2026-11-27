@@ -1,0 +1,13 @@
+version: "2"
+sql:
+  - engine: postgresql
+    schema: internal/adapters/driven/postgres/migrations
+    queries: internal/adapters/driven/postgres/queries
+    gen:
+      go:
+        package: db
+        out: internal/adapters/driven/postgres/db
+        sql_package: pgx/v5
+        overrides:
+          - db_type: timestamptz
+            go_type: time.Time
